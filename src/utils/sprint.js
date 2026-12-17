@@ -50,6 +50,29 @@ export function sprintSweepColumns(sprints) {
   ];
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Find the iteration covering `dateStr` (inclusive start, exclusive end).
+ * @param {Array<{ id: string, title: string, startDate: string, duration: number }>} iterations
+ * @param {string|null|undefined} dateStr - ISO timestamp (e.g. mergedAt or closedAt)
+ * @returns {{ id: string, title: string }|null}
+ */
+export function findSprintForDate(iterations, dateStr) {
+  if (!dateStr || !Array.isArray(iterations)) return null;
+  const targetMs = Date.parse(dateStr);
+  if (Number.isNaN(targetMs)) return null;
+  for (const iter of iterations) {
+    const startMs = Date.parse(iter.startDate);
+    if (Number.isNaN(startMs) || !iter.duration) continue;
+    const endMs = startMs + iter.duration * DAY_MS;
+    if (targetMs >= startMs && targetMs < endMs) {
+      return { id: iter.id, title: iter.title };
+    }
+  }
+  return null;
+}
+
 /**
  * Reconcile sprints for existing board items in `sprints.assign_current` and
  * `sprints.assign_current_if_empty` columns.

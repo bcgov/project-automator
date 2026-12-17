@@ -27,6 +27,11 @@ function loadBoardRules(configPath = resolveConfigPath()) {
     config.exclusions.unless_review_requested = false;
   }
 
+  // board_columns.done is optional (added after configs were in use): absent means 'Done'
+  if (config.board_columns.done === undefined) {
+    config.board_columns.done = 'Done';
+  }
+
   // tokens is optional: absent means every call uses the default github_token
   if (config.tokens === undefined) {
     config.tokens = {};

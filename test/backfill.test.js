@@ -7,7 +7,12 @@ import {
   planBackfillItem,
   shouldSaveWatermark,
 } from '../src/utils/backfill.js';
-import { buildSearchQueries, resolveSince } from '../src/github/queries.js';
+import {
+  buildClosedMergedQueries,
+  buildSearchQueries,
+  resolveSince,
+  sliceDateWindows,
+} from '../src/github/queries.js';
 import { loadBoardRules } from '../src/config/board-rules.js';
 import { isTitleExcluded } from '../src/utils/exclusions.js';
 
@@ -126,4 +131,120 @@ test('a backfill run never saves the watermark', () => {
   assert.strictEqual(shouldSaveWatermark({ backfill: null, hasFailure: true }), false);
   assert.strictEqual(shouldSaveWatermark({ backfill: { all: true }, hasFailure: false }), false);
   assert.strictEqual(shouldSaveWatermark({ backfill: { days: 30 }, hasFailure: false }), false);
+});
+
+test('buildClosedMergedQueries targets merged PRs and closed issues with merged/closed windows', () => {
+  const since = '2026-11-01T00:00:00.000Z';
+  const until = '2026-12-01T00:00:00.000Z';
+  const q = buildClosedMergedQueries({
+    org: 'bcgov',
+    repos,
+    monitoredUsers: ['me'],
+    since,
+    until,
+  });
+  assert.ok(
+    q.repoQueries.some((s) =>
+      s.includes(`is:pr is:merged archived:false merged:${since}..${until}`)
+    )
+  );
+  assert.ok(
+    q.repoQueries.some((s) =>
+      s.includes(`is:issue is:closed archived:false closed:${since}..${until}`)
+    )
+  );
+  assert.strictEqual(q.userQueries.length, 3);
+  assert.ok(q.userQueries.some((s) => s.startsWith('author:me is:pr is:merged')));
+  assert.ok(q.userQueries.some((s) => s.startsWith('assignee:me is:pr is:merged')));
+  assert.ok(q.userQueries.some((s) => s.startsWith('assignee:me is:issue is:closed')));
+  for (const s of [...q.repoQueries, ...q.userQueries]) {
+    assert.ok(!s.includes('is:unmerged'), s);
+  }
+
+  const unbounded = buildClosedMergedQueries({
+    org: 'bcgov',
+    repos: ['bcgov/a'],
+    monitoredUsers: ['me'],
+    since: null,
+  });
+  for (const s of [...unbounded.repoQueries, ...unbounded.userQueries]) {
+    assert.ok(!s.includes('merged:') && !s.includes('closed:'), s);
+  }
+});
+
+test('sliceDateWindows chunks long backfill ranges into contiguous 30-day windows', () => {
+  assert.deepStrictEqual(sliceDateWindows(null, now), [{ since: null, until: null }]);
+  assert.deepStrictEqual(sliceDateWindows('2026-09-20T12:00:00.000Z', now, 30), [
+    { since: '2026-09-20T12:00:00.000Z', until: null },
+  ]);
+
+  const windows = sliceDateWindows('2026-07-28T12:00:00.000Z', now, 30);
+  assert.strictEqual(windows.length, 3);
+  assert.strictEqual(windows[0].since, '2026-07-28T12:00:00.000Z');
+  assert.strictEqual(windows[0].until, windows[1].since);
+  assert.strictEqual(windows[1].until, windows[2].since);
+  assert.strictEqual(windows[2].until, null);
+});
+
+test('planBackfillItem adds missing merged PRs and closed issues to Done and skips unmerged PRs', () => {
+  assert.deepStrictEqual(
+    planBackfillItem(null, config.board_columns, {
+      itemType: 'PullRequest',
+      draft: false,
+      authored: true,
+      isClosed: true,
+      merged: true,
+    }),
+    { action: 'add', column: 'Done' }
+  );
+  assert.deepStrictEqual(
+    planBackfillItem(
+      null,
+      { ...config.board_columns, done: 'Completed' },
+      {
+        itemType: 'Issue',
+        draft: false,
+        authored: false,
+        isClosed: true,
+        merged: false,
+      }
+    ),
+    { action: 'add', column: 'Completed' }
+  );
+  assert.deepStrictEqual(
+    planBackfillItem(null, config.board_columns, {
+      itemType: 'PullRequest',
+      draft: false,
+      authored: true,
+      isClosed: true,
+      merged: false,
+    }),
+    { action: 'skip', projectItemId: null }
+  );
+  assert.deepStrictEqual(
+    planBackfillItem(
+      { projectItemId: 'PVTI_9', column: 'Done', sprint: null },
+      config.board_columns,
+      {
+        itemType: 'PullRequest',
+        draft: false,
+        authored: true,
+        isClosed: true,
+        merged: true,
+      }
+    ),
+    { action: 'skip', projectItemId: 'PVTI_9' }
+  );
+
+  const index = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.match(
+    index,
+    /columnAfterAdd\(existing, plan\.column\)[\s\S]*existing\.column === config\.board_columns\.issue\.no_status/,
+    'newly added closed/merged items must override GitHub intake no_status stamp to Done'
+  );
+  assert.match(
+    index,
+    /existingState\?\.isArchived/,
+    'backfill must skip archived board items before adding'
+  );
 });

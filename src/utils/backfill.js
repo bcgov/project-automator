@@ -31,14 +31,22 @@ export function backfillSince(backfill, now = new Date()) {
 /**
  * What a backfill run does with one item: items already on the board are left alone
  * (not re-added or moved); missing items are added in the column the normal sync would
- * pick for an item with no Status (backfill only finds open items).
+ * pick for an item with no Status (or `policy.done` for merged PRs / closed issues).
  * @param {object|null} board - The item's board state (null when it isn't on the board)
  * @param {object} policy - `board_columns` from rules.yml
- * @param {{ itemType: string, draft: boolean, authored: boolean }} item
- * @returns {{ action: 'skip', projectItemId: string } | { action: 'add', column: string }}
+ * @param {{ itemType: string, draft: boolean, authored: boolean, isClosed?: boolean, merged?: boolean }} item
+ * @returns {{ action: 'skip', projectItemId: string|null } | { action: 'add', column: string }}
  */
-export function planBackfillItem(board, policy, { itemType, draft, authored }) {
+export function planBackfillItem(
+  board,
+  policy,
+  { itemType, draft, authored, isClosed = false, merged = false }
+) {
   if (board) return { action: 'skip', projectItemId: board.projectItemId };
+  if (isClosed) {
+    if (itemType === 'PullRequest' && !merged) return { action: 'skip', projectItemId: null };
+    return { action: 'add', column: policy.done || 'Done' };
+  }
   const column = determineTargetColumn(itemType, false, null, { draft, authored, policy });
   return { action: 'add', column };
 }

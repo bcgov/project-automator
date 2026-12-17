@@ -92,6 +92,8 @@ const schema = {
           },
           additionalProperties: false,
         },
+        // Optional: target column when adding newly merged PRs or closed issues (defaults to 'Done')
+        done: { type: 'string', minLength: 1 },
       },
       additionalProperties: false,
     },
