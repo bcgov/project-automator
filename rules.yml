@@ -60,7 +60,7 @@ exclusions:
     - mend-bolt-for-github[bot]
     - mend-for-github-com[bot]
   # Optional; true still adds an excluded author's PR when a monitored user is a requested reviewer
-  unless_review_requested: true
+  unless_review_requested: false # Bot PRs stay off the board; stuck ones surface in morning reports
 
 technical:
   update_window_hours: 2 # Search window when there's no watermark from a previous run
