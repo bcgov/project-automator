@@ -124,7 +124,7 @@ exclusions:
     - dependabot[bot]
     - mend-bolt-for-github[bot]
     - mend-for-github-com[bot]
-  unless_review_requested: true
+  unless_review_requested: false
 ```
 
 `authors` lists GitHub logins, matched ignoring case; bots use their full login with the `[bot]` suffix. Renovate run by Mend opens PRs as `renovate[bot]`. An issue or PR by a listed author is skipped like any other exclusion. With `unless_review_requested: true`, a PR by a listed author is still added when a monitored user is a requested reviewer, so a bot PR that needs a person's attention still reaches the board. Both keys are off when absent (`[]` and `false`), and the engine has no built-in author list. Nothing already on the board is removed.

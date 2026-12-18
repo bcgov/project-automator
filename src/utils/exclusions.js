@@ -94,8 +94,14 @@ export function findExcludedAuthor({ author, isReviewRequested }, exclusionsConf
     throw new Error('exclusions.authors and exclusions.unless_review_requested are required');
   }
   if (!author) return null;
-  const excluded = new Set(exclusionsConfig.authors.map((name) => name.toLowerCase()));
-  if (!excluded.has(author.toLowerCase())) return null;
+  // Bot logins arrive as renovate, renovate[bot], or app/renovate depending on the API
+  const canonical = (name) =>
+    name
+      .toLowerCase()
+      .replace(/^app\//, '')
+      .replace(/\[bot\]$/, '');
+  const excluded = new Set(exclusionsConfig.authors.map(canonical));
+  if (!excluded.has(canonical(author))) return null;
   if (exclusionsConfig.unless_review_requested && isReviewRequested) return null;
   return author;
 }
