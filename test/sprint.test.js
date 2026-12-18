@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { loadBoardRules } from '../src/config/board-rules.js';
 import {
   buildBoardSprintQuery,
+  findSprintForDate,
   reconcileBoardSprints,
   sprintAction,
   sprintSweepColumns,
@@ -315,4 +316,67 @@ test('normal runs reconcile board sprints only when not backfilling', () => {
     index,
     /!backfill[\s\S]*sprintSweepColumns\(config\.sprints\)[\s\S]*getBoardItemsInColumns\(projectId, sweepColumns\)/
   );
+});
+
+test('findSprintForDate matches active and completed iterations by mergedAt/closedAt', () => {
+  const iterations = [
+    { id: 'sprint-92', title: 'Sprint 92', startDate: '2026-12-14', duration: 14 },
+    { id: 'sprint-91', title: 'Sprint 91', startDate: '2026-11-30', duration: 14 },
+    { id: 'sprint-90', title: 'Sprint 90', startDate: '2026-11-16', duration: 14 },
+  ];
+  assert.deepStrictEqual(findSprintForDate(iterations, '2026-12-03T18:30:00Z'), {
+    id: 'sprint-91',
+    title: 'Sprint 91',
+  });
+  // Exact boundary midnight moves to the new sprint (start inclusive, end exclusive)
+  assert.deepStrictEqual(findSprintForDate(iterations, '2026-12-14T00:00:00Z'), {
+    id: 'sprint-92',
+    title: 'Sprint 92',
+  });
+  assert.strictEqual(findSprintForDate(iterations, '2026-10-01T00:00:00Z'), null);
+  assert.strictEqual(findSprintForDate(iterations, null), null);
+  assert.strictEqual(findSprintForDate(iterations, 'not-a-date'), null);
+});
+
+test('reconcileBoardSprints uses mergedAt/closedAt for empty Done items and leaves unmatchable items empty', async () => {
+  const updated = [];
+  const iterations = [
+    { id: 'sprint-92', title: 'Sprint 92', startDate: '2026-12-14', duration: 14 },
+    { id: 'sprint-91', title: 'Sprint 91', startDate: '2026-11-30', duration: 14 },
+  ];
+  const report = await reconcileBoardSprints({
+    items: [
+      {
+        projectItemId: 'done-nov',
+        column: 'Done',
+        sprint: null,
+        isArchived: false,
+        type: 'PullRequest',
+        number: 1,
+        repo: 'bcgov/actions',
+        title: 'Merged in Nov',
+        mergedAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        projectItemId: 'done-too-old',
+        column: 'Done',
+        sprint: null,
+        isArchived: false,
+        type: 'Issue',
+        number: 2,
+        repo: 'bcgov/actions',
+        title: 'Closed before tracked iterations',
+        closedAt: '2026-01-01T10:00:00Z',
+      },
+    ],
+    currentSprintId: 'sprint-92',
+    currentSprintTitle: 'Sprint 92',
+    iterations,
+    sprints: { assign_current: [], assign_current_if_empty: ['Done'] },
+    updateSprint: async (id, sprintId) => updated.push({ id, sprintId }),
+    log: { info: () => {}, error: () => {} },
+  });
+
+  assert.deepStrictEqual(updated, [{ id: 'done-nov', sprintId: 'sprint-91' }]);
+  assert.strictEqual(report.length, 1);
 });

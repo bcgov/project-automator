@@ -50,6 +50,29 @@ export function sprintSweepColumns(sprints) {
   ];
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Find the iteration covering `dateStr` (inclusive start, exclusive end).
+ * @param {Array<{ id: string, title: string, startDate: string, duration: number }>} iterations
+ * @param {string|null|undefined} dateStr - ISO timestamp (e.g. mergedAt or closedAt)
+ * @returns {{ id: string, title: string }|null}
+ */
+export function findSprintForDate(iterations, dateStr) {
+  if (!dateStr || !Array.isArray(iterations)) return null;
+  const targetMs = Date.parse(dateStr);
+  if (Number.isNaN(targetMs)) return null;
+  for (const iter of iterations) {
+    const startMs = Date.parse(iter.startDate);
+    if (Number.isNaN(startMs) || !iter.duration) continue;
+    const endMs = startMs + iter.duration * DAY_MS;
+    if (targetMs >= startMs && targetMs < endMs) {
+      return { id: iter.id, title: iter.title };
+    }
+  }
+  return null;
+}
+
 /**
  * Reconcile sprints for existing board items in `sprints.assign_current` and
  * `sprints.assign_current_if_empty` columns.
@@ -69,6 +92,7 @@ export async function reconcileBoardSprints({
   items,
   currentSprintId,
   currentSprintTitle,
+  iterations = null,
   sprints,
   exclusions,
   monitoredUsers = [],
@@ -81,6 +105,16 @@ export async function reconcileBoardSprints({
   for (const item of items || []) {
     if (item.isArchived || skipIds?.has(item.projectItemId)) continue;
     if (sprintAction(item.column, item.sprint, currentSprintId, sprints) !== 'assign') continue;
+
+    let targetSprintId = currentSprintId;
+    let targetSprintTitle = currentSprintTitle || currentSprintId;
+    const eventDate = item.mergedAt || item.closedAt;
+    if (sprints.assign_current_if_empty?.includes(item.column) && eventDate && iterations) {
+      const historical = findSprintForDate(iterations, eventDate);
+      if (!historical) continue;
+      targetSprintId = historical.id;
+      targetSprintTitle = historical.title;
+    }
 
     const label =
       item.repo && item.number != null
@@ -95,16 +129,16 @@ export async function reconcileBoardSprints({
         }
       }
       log?.info(
-        `Board sprint sweep: assigning "${currentSprintTitle || currentSprintId}" to ${label} (column "${item.column}")...`
+        `Board sprint sweep: assigning "${targetSprintTitle}" to ${label} (column "${item.column}")...`
       );
-      await updateSprint(item.projectItemId);
+      await updateSprint(item.projectItemId, targetSprintId);
       report.push({
         type: item.type || 'Item',
         number: item.number ?? item.projectItemId,
         repo: item.repo || 'board',
         title: item.title || item.projectItemId,
         status: 'Success',
-        action: `Sprint set to "${currentSprintTitle || currentSprintId}" (column "${item.column}")`,
+        action: `Sprint set to "${targetSprintTitle}" (column "${item.column}")`,
       });
     } catch (err) {
       log?.error(`Board sprint sweep failed for ${label}: ${err.message}`);

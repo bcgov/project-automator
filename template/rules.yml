@@ -63,3 +63,4 @@ board_columns:
     closed: Next
   issue:
     no_status: New
+  done: Done

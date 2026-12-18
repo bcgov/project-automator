@@ -25,7 +25,7 @@ function getProjectFields() {
   }
   return projectFields;
 }
-import { buildSearchQueries } from './queries.js';
+import { buildClosedMergedQueries, buildSearchQueries } from './queries.js';
 
 // Token permissions the engine needs, named in access errors
 export const TOKEN_HELP =
@@ -229,24 +229,10 @@ function groupByToken(org, repos) {
   return groups;
 }
 
-/**
- * Get open items, and PRs closed without merging, updated since `since`.
- * Each result carries its project items (with Status and Sprint), so no per-item board lookups are needed.
- * @param {string} org - Default organization for unqualified repos
- * @param {Array<string>} repos - Monitored repositories
- * @param {Array<string>} monitoredUsers
- * @param {string|null} since - ISO cutoff (watermark, fallback window or backfill), null for none
- * @param {object} [options]
- * @param {Array<string>} [options.allowedOrgs]
- * @param {boolean} [options.openOnly] - Open items only (backfill runs)
- */
-async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
-  const allowedOrgs = options.allowedOrgs || [];
+async function executeScopedSearches({ org, repos, allowedOrgs = [], buildQueries }) {
   const PROJECT_ITEMS_FRAGMENT = projectItemsFragment(getProjectFields());
-  const openOnly = options.openOnly === true;
-  // Each repository is searched with its owner's token
   const repoGroups = groupByToken(org, repos);
-  const { userQueries } = buildSearchQueries({ org, repos: [], monitoredUsers, since, openOnly });
+  const { userQueries } = buildQueries([], true);
 
   const ITEM_FRAGMENT = `
     __typename
@@ -256,7 +242,7 @@ async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
       author { __typename login }
       assignees(first: 5) { nodes { login } }
       ${LABELS_FRAGMENT}
-      state updatedAt
+      state updatedAt closedAt
       ${PROJECT_ITEMS_FRAGMENT}
     }
     ... on PullRequest {
@@ -265,18 +251,17 @@ async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
       author { __typename login }
       assignees(first: 5) { nodes { login } }
       ${LABELS_FRAGMENT}
-      state updatedAt isDraft
+      state updatedAt mergedAt isDraft
       reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       ${PROJECT_ITEMS_FRAGMENT}
     }
   `;
 
-  // Paginate helper
   async function paginatedSearch(searchQuery, graphql) {
     const nodes = [];
     let cursor = null;
     try {
-      for (let page = 0; page < 5; page++) {
+      for (let page = 0; page < 10; page++) {
         const query = `
           query($searchQuery: String!, $cursor: String) {
             search(query: $searchQuery, type: ISSUE, first: 100, after: $cursor) {
@@ -291,6 +276,9 @@ async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
         const result = await withRetry(() => graphql(query, vars));
         const pageNodes = result.search?.nodes || [];
         nodes.push(...pageNodes);
+        if (page === 9 && (result.search?.pageInfo?.hasNextPage || pageNodes.length === 100)) {
+          core.warning(`Search query hit 1,000-result cap and may be truncated: "${searchQuery}"`);
+        }
         if (!result.search?.pageInfo?.hasNextPage) break;
         cursor = result.search.pageInfo.endCursor;
       }
@@ -315,13 +303,7 @@ async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
   // 1. Repository-scoped items (several repos per query)
   for (const [owner, groupRepos] of repoGroups) {
     const { graphql } = getClients(owner);
-    const { repoQueries } = buildSearchQueries({
-      org,
-      repos: groupRepos,
-      monitoredUsers: [],
-      since,
-      openOnly,
-    });
+    const { repoQueries } = buildQueries(groupRepos, false);
     for (const q of repoQueries) {
       results.push(...(await paginatedSearch(q, graphql)));
     }
@@ -348,9 +330,63 @@ async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
   // De-duplicate items by node ID
   const seen = new Set();
   return results.filter((item) => {
-    if (seen.has(item.id)) return false;
+    if (!item?.id || seen.has(item.id)) return false;
     seen.add(item.id);
     return true;
+  });
+}
+
+/**
+ * Get open items, and PRs closed without merging, updated since `since`.
+ * Each result carries its project items (with Status and Sprint), so no per-item board lookups are needed.
+ * @param {string} org - Default organization for unqualified repos
+ * @param {Array<string>} repos - Monitored repositories
+ * @param {Array<string>} monitoredUsers
+ * @param {string|null} since - ISO cutoff (watermark, fallback window or backfill), null for none
+ * @param {object} [options]
+ * @param {Array<string>} [options.allowedOrgs]
+ * @param {boolean} [options.openOnly] - Open items only (backfill runs)
+ */
+async function getRecentItems(org, repos, monitoredUsers, since, options = {}) {
+  const openOnly = options.openOnly === true;
+  return executeScopedSearches({
+    org,
+    repos,
+    allowedOrgs: options.allowedOrgs,
+    buildQueries: (qRepos, forUsers) =>
+      buildSearchQueries({
+        org,
+        repos: qRepos,
+        monitoredUsers: forUsers ? monitoredUsers : [],
+        since,
+        openOnly,
+      }),
+  });
+}
+
+/**
+ * Get merged PRs and closed issues within `[since, until]`.
+ * @param {string} org - Default organization for unqualified repos
+ * @param {Array<string>} repos - Monitored repositories
+ * @param {Array<string>} monitoredUsers
+ * @param {string|null} since - ISO lower bound, or null for unbounded
+ * @param {object} [options]
+ * @param {Array<string>} [options.allowedOrgs]
+ * @param {string|null} [options.until] - ISO upper bound, or null for open-ended
+ */
+async function getClosedMergedItems(org, repos, monitoredUsers, since, options = {}) {
+  return executeScopedSearches({
+    org,
+    repos,
+    allowedOrgs: options.allowedOrgs,
+    buildQueries: (qRepos, forUsers) =>
+      buildClosedMergedQueries({
+        org,
+        repos: qRepos,
+        monitoredUsers: forUsers ? monitoredUsers : [],
+        since,
+        until: options.until ?? null,
+      }),
   });
 }
 
@@ -574,8 +610,10 @@ async function getProjectMetadata(projectId) {
   let currentSprintId = null;
   let currentSprintTitle = null;
 
+  let allIterations = [];
+
   if (sprintField?.configuration) {
-    const allIterations = [
+    allIterations = [
       ...(sprintField.configuration.iterations || []),
       ...(sprintField.configuration.completedIterations || []),
     ];
@@ -597,6 +635,7 @@ async function getProjectMetadata(projectId) {
     sprintFieldId: sprintField?.id || null,
     currentSprintId,
     currentSprintTitle,
+    iterations: allIterations,
   };
 
   projectMetadataCache.set(projectId, metadata);
@@ -881,11 +920,13 @@ async function getBoardItemsInColumns(projectId, columns) {
       ... on Issue {
         number title repository { nameWithOwner }
         author { __typename login }
+        closedAt
         ${LABELS_FRAGMENT}
       }
       ... on PullRequest {
         number title repository { nameWithOwner }
         author { __typename login }
+        mergedAt
         ${LABELS_FRAGMENT}
         reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       }
@@ -901,6 +942,8 @@ async function getBoardItemsInColumns(projectId, columns) {
     repo: node?.content?.repository?.nameWithOwner ?? null,
     title: node?.content?.title || '',
     author: node?.content?.author || null,
+    closedAt: node?.content?.closedAt || null,
+    mergedAt: node?.content?.mergedAt || null,
     labels: node?.content?.labels || null,
     reviewRequests: node?.content?.reviewRequests || null,
   }));
@@ -1122,6 +1165,7 @@ export {
   getClients,
   getProjectId,
   getRecentItems,
+  getClosedMergedItems,
   getUnreadableRepositories,
   requireReadableRepositories,
   getProjectMetadata,

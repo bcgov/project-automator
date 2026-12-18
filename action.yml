@@ -14,7 +14,7 @@ inputs:
     required: false
     default: 'false'
   backfill:
-    description: 'Backfill window for open items: 30d-style or all (empty = normal run)'
+    description: 'Backfill window for open, merged PR, and closed issue items: 30d-style or all (empty = normal run)'
     required: false
     default: ''
   verbose:

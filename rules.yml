@@ -95,3 +95,4 @@ board_columns:
     closed: Next # PR closed without merging returns the issue to Next
   issue:
     no_status: New
+  done: Done # Target column for newly added merged PRs / closed issues (archived items are skipped)

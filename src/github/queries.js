@@ -94,3 +94,97 @@ export function buildSearchQueries({
     .filter((q) => !(openOnly && q.includes('is:closed')));
   return { repoQueries, userQueries };
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Slice `[since, until]` into contiguous date windows of at most `chunkDays` days so
+ * historical backfills stay under GitHub Search's 1,000-result cap per query.
+ * @param {string|null} since - ISO start timestamp, or null for unbounded
+ * @param {Date|string} [until] - End timestamp (defaults to now)
+ * @param {number} [chunkDays]
+ * @returns {Array<{ since: string|null, until: string|null }>}
+ */
+export function sliceDateWindows(since, until = new Date(), chunkDays = 30) {
+  if (!since) return [{ since: null, until: null }];
+  const startMs = Date.parse(since);
+  const endMs = until instanceof Date ? until.getTime() : Date.parse(until);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs >= endMs) {
+    return [{ since, until: null }];
+  }
+  const stepMs = chunkDays * DAY_MS;
+  if (endMs - startMs <= stepMs) {
+    return [{ since, until: null }];
+  }
+  const windows = [];
+  for (let cursor = startMs; cursor < endMs; cursor += stepMs) {
+    const next = Math.min(cursor + stepMs, endMs);
+    windows.push({
+      since: new Date(cursor).toISOString(),
+      until: next < endMs ? new Date(next).toISOString() : null,
+    });
+  }
+  return windows;
+}
+
+/**
+ * Build search queries for merged PRs and closed issues within `[since, until]`.
+ * Closed-unmerged PRs are intentionally excluded (handled by `buildSearchQueries`).
+ * @param {object} options
+ * @param {string} options.org - Default organization for unqualified repos
+ * @param {Array<string>} options.repos - Monitored repositories
+ * @param {Array<string>} options.monitoredUsers
+ * @param {string|null} options.since - ISO lower bound, or null for unbounded
+ * @param {string|null} [options.until] - ISO upper bound, or null for open-ended
+ * @param {number} [options.maxLength]
+ * @returns {{ repoQueries: Array<string>, userQueries: Array<string> }}
+ */
+export function buildClosedMergedQueries({
+  org,
+  repos,
+  monitoredUsers,
+  since,
+  until = null,
+  maxLength = MAX_QUERY_LENGTH,
+}) {
+  const dateQualifier = (field) => {
+    if (since && until) return `${field}:${since}..${until}`;
+    if (since) return `${field}:>=${since}`;
+    if (until) return `${field}:<=${until}`;
+    return '';
+  };
+
+  const mergedPrSuffix = [
+    'is:pr is:merged archived:false',
+    dateQualifier('merged'),
+    'sort:updated-desc',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const closedIssueSuffix = [
+    'is:issue is:closed archived:false',
+    dateQualifier('closed'),
+    'sort:updated-desc',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const qualifiers = (repos || []).map(
+    (repo) => `repo:${repo.includes('/') ? repo : `${org}/${repo}`}`
+  );
+  const reserved = Math.max(mergedPrSuffix.length, closedIssueSuffix.length);
+  const repoQueries = [];
+  for (const chunk of chunkQualifiers(qualifiers, reserved, maxLength)) {
+    const repoPart = chunk.join(' ');
+    repoQueries.push(`${repoPart} ${mergedPrSuffix}`);
+    repoQueries.push(`${repoPart} ${closedIssueSuffix}`);
+  }
+
+  const userQueries = (monitoredUsers || []).flatMap((user) => [
+    `author:${user} ${mergedPrSuffix}`,
+    `assignee:${user} ${mergedPrSuffix}`,
+    `assignee:${user} ${closedIssueSuffix}`,
+    `review-requested:${user} ${mergedPrSuffix}`,
+  ]);
+  return { repoQueries, userQueries };
+}

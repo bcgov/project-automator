@@ -75,7 +75,7 @@ Always pin the action to a full 40-character release commit SHA rather than a fl
 | `github_token` | **Yes** | `github.token` | Personal access token that can read and write the project board and read the monitored repositories. The default Actions token has no Projects access, so the run fails until you set this. A `GITHUB_TOKEN` environment variable never replaces it. See [Authentication & Token Setup](#authentication--token-setup). |
 | `config_path` | No | `rules.yml` | Path to rules configuration file in the repository. |
 | `dry_run` | No | `false` | Run in read-only mode without mutating board items or watermarks. |
-| `backfill` | No | `''` | Backfill window for open items: `30d`-style or `all`. |
+| `backfill` | No | `''` | Backfill window for open, merged PR, and closed issue items: `30d`-style or `all`. |
 | `verbose` | No | `true` | Enable verbose log output. |
 | `validate_only` | No | `false` | Verify configuration syntax, remote board connectivity, and status columns without syncing or mutating items. |
 
@@ -426,7 +426,7 @@ The token comes only from the `github_token` input. A `GITHUB_TOKEN` environment
 
 ## Search Window & API Usage
 
-Each run searches open issues and PRs, plus PRs closed without merging, updated since the last successful run (the watermark, minus a 10-minute overlap). Without a watermark it falls back to the last 2 hours. Closed and merged items are left to GitHub's built-in project workflows, which move them to Done. Board membership, Status and Sprint come back with the search results, so there are no per-item board lookups for same-org items, and the monitored repos are combined into as few searches as fit. At the end of a normal run (skipped during `catch_up`), Sync queries non-archived board items in `sprints.assign_current` and `sprints.assign_current_if_empty` to reconcile rollovers and empty `Done` sprints (respecting exclusions and preserving existing sprints in `assign_current_if_empty`). Each run's job summary shows the API call count and the remaining rate limit.
+Each run searches open issues and PRs, PRs closed without merging, and PRs merged / issues closed since the last successful run (the watermark, minus a 10-minute overlap). Without a watermark it falls back to the last 2 hours. Newly added merged PRs and closed issues are placed in `board_columns.done` (defaulting to `Done` when present on the board) and sprint-stamped by their merge/close date; existing board items are left to GitHub's built-in project workflows and archived board items are never resurrected. Board membership, Status and Sprint come back with the search results, so there are no per-item board lookups for same-org items, and the monitored repos are combined into as few searches as fit. At the end of a normal run (skipped during `catch_up`), Sync queries non-archived board items in `sprints.assign_current` and `sprints.assign_current_if_empty` to reconcile rollovers and empty `Done` sprints (respecting exclusions and preserving existing sprints in `assign_current_if_empty`). Each run's job summary shows the API call count and the remaining rate limit.
 
 ## Catch Up
 
@@ -436,7 +436,7 @@ Normal runs only see items updated since the last successful run. To add older o
 gh workflow run sync.yml -R bcgov/project-automator -f catch_up=true
 ```
 
-A catch-up runs the normal sync code with the backfill set to `all`. It searches all open issues and PRs in the monitored repos (and the monitored users' authored, assigned and review-requested items), ignoring the watermark, and applies the same exclusions. It only adds the missing items, in the column the normal sync gives an item with no Status (for example, Active for a monitored user's PRs and `board_columns.issue.no_status`, New, for issues). Items already on the board aren't re-added or moved, and the run doesn't save the watermark. Leave it unticked for a normal run. There's no schedule for it.
+A catch-up runs the sync engine with backfill set to `all`. It searches open issues and PRs plus historical merged PRs and closed issues (in 30-day windows when date-bounded) matching the same repository/user intake rules and exclusions, ignoring the watermark. Missing open items are added in their initial column, and missing merged PRs / closed issues are added in `board_columns.done` with the sprint covering their merge/close date. Existing and archived board items aren't re-added, moved, or resurrected, and the run doesn't save the watermark. Leave it unticked for a normal run. There's no schedule for it.
 
 ## Testing
 

@@ -9,7 +9,7 @@ A Sync Status move is cut only when a built-in already owns it and behaves the s
 | Status behaviour | Owner | Project config / `rules.yml` key | Notes |
 | --- | --- | --- | --- |
 | Item added to project | Built-in (PRs → Active; issues off) | Project workflow "Item added to project" | Fixed after #182 sat in New |
-| Item closed / PR merged → Done | Built-in | Project workflows "Item closed", "Pull request merged" | Sync never moves closed or merged items |
+| Item closed / PR merged → Done | Built-in (existing items); Sync (`board_columns.done` for newly added merged/closed items) | Project workflows "Item closed", "Pull request merged" | Sync moves newly added closed/merged items to `done` (never resurrects archived items) |
 | Item reopened | Built-in if enabled; Sync doesn't move items out of Done | Project workflow "Item reopened"; `board_columns.locked` has Done | Sync won't pull a reopened item out of Done, so set the built-in to the wanted column |
 | PR ready for review → Active | Sync | `board_columns.pull_request.ready` | Also covers draft → ready and open PRs stuck in New |
 | New draft PR with no Status → Active | Sync | `board_columns.pull_request.draft_no_status` | Overlaps Item added for PRs, kept as a fallback |
