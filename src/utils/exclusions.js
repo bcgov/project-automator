@@ -95,7 +95,11 @@ export function findExcludedAuthor({ author, isReviewRequested }, exclusionsConf
   }
   if (!author) return null;
   // Bot logins arrive as renovate, renovate[bot], or app/renovate depending on the API
-  const canonical = (name) => name.toLowerCase().replace(/^app\//, '').replace(/\[bot\]$/, '');
+  const canonical = (name) =>
+    name
+      .toLowerCase()
+      .replace(/^app\//, '')
+      .replace(/\[bot\]$/, '');
   const excluded = new Set(exclusionsConfig.authors.map(canonical));
   if (!excluded.has(canonical(author))) return null;
   if (exclusionsConfig.unless_review_requested && isReviewRequested) return null;
