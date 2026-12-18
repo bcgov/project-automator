@@ -184,6 +184,7 @@ export function buildClosedMergedQueries({
     `author:${user} ${mergedPrSuffix}`,
     `assignee:${user} ${mergedPrSuffix}`,
     `assignee:${user} ${closedIssueSuffix}`,
+    `review-requested:${user} ${mergedPrSuffix}`,
   ]);
   return { repoQueries, userQueries };
 }

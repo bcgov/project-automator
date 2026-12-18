@@ -337,3 +337,46 @@ test('findSprintForDate matches active and completed iterations by mergedAt/clos
   assert.strictEqual(findSprintForDate(iterations, null), null);
   assert.strictEqual(findSprintForDate(iterations, 'not-a-date'), null);
 });
+
+test('reconcileBoardSprints uses mergedAt/closedAt for empty Done items and leaves unmatchable items empty', async () => {
+  const updated = [];
+  const iterations = [
+    { id: 'sprint-92', title: 'Sprint 92', startDate: '2026-12-14', duration: 14 },
+    { id: 'sprint-91', title: 'Sprint 91', startDate: '2026-11-30', duration: 14 },
+  ];
+  const report = await reconcileBoardSprints({
+    items: [
+      {
+        projectItemId: 'done-nov',
+        column: 'Done',
+        sprint: null,
+        isArchived: false,
+        type: 'PullRequest',
+        number: 1,
+        repo: 'bcgov/actions',
+        title: 'Merged in Nov',
+        mergedAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        projectItemId: 'done-too-old',
+        column: 'Done',
+        sprint: null,
+        isArchived: false,
+        type: 'Issue',
+        number: 2,
+        repo: 'bcgov/actions',
+        title: 'Closed before tracked iterations',
+        closedAt: '2026-01-01T10:00:00Z',
+      },
+    ],
+    currentSprintId: 'sprint-92',
+    currentSprintTitle: 'Sprint 92',
+    iterations,
+    sprints: { assign_current: [], assign_current_if_empty: ['Done'] },
+    updateSprint: async (id, sprintId) => updated.push({ id, sprintId }),
+    log: { info: () => {}, error: () => {} },
+  });
+
+  assert.deepStrictEqual(updated, [{ id: 'done-nov', sprintId: 'sprint-91' }]);
+  assert.strictEqual(report.length, 1);
+});

@@ -174,6 +174,15 @@ async function run(options = {}) {
     validateBoardColumns(getConfiguredColumns(config), meta.statusOptions);
     core.info('✔ Configured status columns verified against project board.');
 
+    const doneColumn =
+      config.board_columns.done ??
+      (meta.statusOptions.some((o) => o.name === 'Done') ? 'Done' : null);
+    if (!doneColumn) {
+      core.warning(
+        'No board_columns.done configured and no "Done" status option exists on the board; skipping closed/merged intake.'
+      );
+    }
+
     if (config.project.fields.sprint && config.sprints) {
       core.info(`Sprint Field Present: ${!!meta.sprintFieldId}`);
       if (meta.currentSprintTitle) {
@@ -238,39 +247,44 @@ async function run(options = {}) {
       { allowedOrgs, openOnly: Boolean(backfill) }
     );
     const closedMerged = [];
-    if (backfill) {
-      const windows = sliceDateWindows(since, new Date(runStartedAt), 30);
-      for (let i = 0; i < windows.length; i++) {
-        const w = windows[i];
-        core.info(
-          `Backfill closed/merged window ${i + 1}/${windows.length}: ${w.since || 'all'}..${w.until || 'now'}`
-        );
+    if (doneColumn) {
+      if (backfill) {
+        const windows = sliceDateWindows(since, new Date(runStartedAt), 30);
+        for (let i = 0; i < windows.length; i++) {
+          const w = windows[i];
+          core.info(
+            `Backfill closed/merged window ${i + 1}/${windows.length}: ${w.since || 'all'}..${w.until || 'now'}`
+          );
+          closedMerged.push(
+            ...(await api.getClosedMergedItems(
+              organization,
+              maintainerRepos,
+              monitoredUsers,
+              w.since,
+              {
+                allowedOrgs,
+                until: w.until,
+              }
+            ))
+          );
+        }
+      } else {
         closedMerged.push(
-          ...(await api.getClosedMergedItems(
-            organization,
-            maintainerRepos,
-            monitoredUsers,
-            w.since,
-            {
-              allowedOrgs,
-              until: w.until,
-            }
-          ))
+          ...(await api.getClosedMergedItems(organization, maintainerRepos, monitoredUsers, since, {
+            allowedOrgs,
+          }))
         );
       }
-    } else {
-      closedMerged.push(
-        ...(await api.getClosedMergedItems(organization, maintainerRepos, monitoredUsers, since, {
-          allowedOrgs,
-        }))
-      );
     }
-    const seenItemIds = new Set();
-    const recentItems = [...openOrUnmerged, ...closedMerged].filter((item) => {
-      if (!item?.id || seenItemIds.has(item.id)) return false;
-      seenItemIds.add(item.id);
-      return true;
-    });
+    const itemsById = new Map();
+    for (const item of [...openOrUnmerged, ...closedMerged]) {
+      if (!item?.id) continue;
+      const prev = itemsById.get(item.id);
+      if (!prev || Date.parse(item.updatedAt || 0) >= Date.parse(prev.updatedAt || 0)) {
+        itemsById.set(item.id, item);
+      }
+    }
+    const recentItems = Array.from(itemsById.values());
     core.info(`Discovered ${recentItems.length} recent items to evaluate.`);
 
     const summaryReport = [];
@@ -330,13 +344,17 @@ async function run(options = {}) {
             core.info(`Item ${repoName}#${number} is archived on the project board; skipping.`);
             continue;
           }
-          const plan = planBackfillItem(existingState, config.board_columns, {
-            itemType,
-            draft: isDraft,
-            authored: isAuthored,
-            isClosed,
-            merged: isMerged,
-          });
+          const plan = planBackfillItem(
+            existingState,
+            { ...config.board_columns, done: doneColumn },
+            {
+              itemType,
+              draft: isDraft,
+              authored: isAuthored,
+              isClosed,
+              merged: isMerged,
+            }
+          );
           if (plan.action === 'skip') {
             core.info(
               plan.projectItemId
@@ -348,13 +366,13 @@ async function run(options = {}) {
           core.info(`Backfill: adding to the board...`);
           const newItemId = await api.addItemToProject(item.id, projectId, `${repoName}#${number}`);
           // The add returns the existing item if it was already there: never overwrite its real Status,
-          // except GitHub's intake stamp (no_status) on a newly added merged PR / closed issue.
+          // except GitHub's intake stamp (New / Active) on a confirmed-new merged PR or closed issue.
           const existing = await api.getProjectItemState(newItemId);
-          const column =
-            columnAfterAdd(existing, plan.column) ||
-            (isClosed && existing.column === config.board_columns.issue.no_status
+          const column = isClosed
+            ? existing.column !== plan.column
               ? plan.column
-              : null);
+              : null
+            : columnAfterAdd(existing, plan.column);
           if (column) await api.updateItemColumn(projectId, newItemId, column);
           else core.info(`Already had Status "${existing.column}"; leaving it alone.`);
 
@@ -415,13 +433,7 @@ async function run(options = {}) {
         core.info(`Current Column: ${currentColumn || 'None'}`);
 
         const targetColumn = newlyAddedClosed
-          ? columnAfterAdd(
-              {
-                column:
-                  currentColumn === config.board_columns.issue.no_status ? null : currentColumn,
-              },
-              config.board_columns.done
-            ) || currentColumn
+          ? doneColumn || currentColumn
           : determineTargetColumn(itemType, isClosed, currentColumn, {
               merged: isMerged,
               draft: isDraft,
@@ -449,7 +461,7 @@ async function run(options = {}) {
         );
 
         if (config.sprints && config.project.fields.sprint) {
-          if (newlyAddedClosed) {
+          if (newlyAddedClosed || (isClosed && (item.mergedAt || item.closedAt))) {
             if (!currentSprint) {
               await stampHistoricalSprint({
                 projectId,
@@ -610,11 +622,13 @@ async function run(options = {}) {
           items: boardItems,
           currentSprintId: meta.currentSprintId,
           currentSprintTitle: meta.currentSprintTitle,
+          iterations: meta.iterations,
           sprints: config.sprints,
           exclusions: config.exclusions,
           monitoredUsers,
           skipIds: sprintUpdatedIds,
-          updateSprint: (itemId) => api.updateItemSprint(projectId, itemId, meta.currentSprintId),
+          updateSprint: (itemId, sprintId = meta.currentSprintId) =>
+            api.updateItemSprint(projectId, itemId, sprintId),
           log: core,
         });
         summaryReport.push(...sweepReport);

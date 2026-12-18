@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       catch_up:
-        description: 'Catch up: add all missing open items'
+        description: 'Catch up: add all missing open, merged PR, and closed issue items'
         required: false
         default: false
         type: boolean
@@ -95,7 +95,7 @@ jobs:
       - name: Run Sync Engine
         uses: ./.github/actions/sync-engine
         with:
-          # Catch up runs the backfill path over all open items
+          # Catch up runs the backfill path over open, merged PR, and closed issue items
           backfill: ${{ inputs.catch_up && 'all' || '' }}
           verbose: 'true'
           github_token: ${{ secrets.PROJECT_SYNC_TOKEN }}

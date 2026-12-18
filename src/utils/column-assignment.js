@@ -129,7 +129,9 @@ export function getConfiguredColumns(config) {
     if (bc.issue) {
       addIfValid(bc.issue.no_status);
     }
-    addIfValid(bc.done);
+    if (typeof bc.done === 'string' && bc.done.length > 0) {
+      columns.add(bc.done);
+    }
   }
   if (config?.sprints) {
     ['assign_current', 'assign_current_if_empty'].forEach((key) => {

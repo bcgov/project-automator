@@ -153,10 +153,11 @@ test('buildClosedMergedQueries targets merged PRs and closed issues with merged/
       s.includes(`is:issue is:closed archived:false closed:${since}..${until}`)
     )
   );
-  assert.strictEqual(q.userQueries.length, 3);
+  assert.strictEqual(q.userQueries.length, 4);
   assert.ok(q.userQueries.some((s) => s.startsWith('author:me is:pr is:merged')));
   assert.ok(q.userQueries.some((s) => s.startsWith('assignee:me is:pr is:merged')));
   assert.ok(q.userQueries.some((s) => s.startsWith('assignee:me is:issue is:closed')));
+  assert.ok(q.userQueries.some((s) => s.startsWith('review-requested:me is:pr is:merged')));
   for (const s of [...q.repoQueries, ...q.userQueries]) {
     assert.ok(!s.includes('is:unmerged'), s);
   }
@@ -239,8 +240,8 @@ test('planBackfillItem adds missing merged PRs and closed issues to Done and ski
   const index = fs.readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
   assert.match(
     index,
-    /columnAfterAdd\(existing, plan\.column\)[\s\S]*existing\.column === config\.board_columns\.issue\.no_status/,
-    'newly added closed/merged items must override GitHub intake no_status stamp to Done'
+    /const column = isClosed[\s\S]*existing\.column !== plan\.column/,
+    'newly added closed/merged items must move to Done regardless of GitHub intake stamp'
   );
   assert.match(
     index,

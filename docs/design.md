@@ -14,7 +14,7 @@ How the sync works today. The README covers inputs and `rules.yml` keys; this no
 - Each run searches items updated since the last successful run's watermark (with a 10-minute overlap), or `technical.update_window_hours` when there's none.
 - Repository scope: open issues and PRs, plus closed unmerged PRs, in the listed repositories.
 - User scope, for each monitored user across `allowedOrgs`: PRs they authored, items assigned to them, and PRs awaiting their review.
-- A catch-up run (backfill) ignores the watermark, only adds missing items, and doesn't save the watermark.
+- A catch-up run (backfill) ignores the watermark, only adds missing open, merged PR, and closed issue items (skipping existing and archived board items, placing closed/merged items in `board_columns.done` with the sprint covering their merge/close date), and doesn't save the watermark.
 
 ## Board changes
 

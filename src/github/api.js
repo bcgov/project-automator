@@ -276,10 +276,10 @@ async function executeScopedSearches({ org, repos, allowedOrgs = [], buildQuerie
         const result = await withRetry(() => graphql(query, vars));
         const pageNodes = result.search?.nodes || [];
         nodes.push(...pageNodes);
-        if (!result.search?.pageInfo?.hasNextPage) break;
-        if (page === 9) {
+        if (page === 9 && (result.search?.pageInfo?.hasNextPage || pageNodes.length === 100)) {
           core.warning(`Search query hit 1,000-result cap and may be truncated: "${searchQuery}"`);
         }
+        if (!result.search?.pageInfo?.hasNextPage) break;
         cursor = result.search.pageInfo.endCursor;
       }
     } catch (err) {
@@ -920,11 +920,13 @@ async function getBoardItemsInColumns(projectId, columns) {
       ... on Issue {
         number title repository { nameWithOwner }
         author { __typename login }
+        closedAt
         ${LABELS_FRAGMENT}
       }
       ... on PullRequest {
         number title repository { nameWithOwner }
         author { __typename login }
+        mergedAt
         ${LABELS_FRAGMENT}
         reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       }
@@ -940,6 +942,8 @@ async function getBoardItemsInColumns(projectId, columns) {
     repo: node?.content?.repository?.nameWithOwner ?? null,
     title: node?.content?.title || '',
     author: node?.content?.author || null,
+    closedAt: node?.content?.closedAt || null,
+    mergedAt: node?.content?.mergedAt || null,
     labels: node?.content?.labels || null,
     reviewRequests: node?.content?.reviewRequests || null,
   }));
