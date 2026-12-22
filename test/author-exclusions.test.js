@@ -26,13 +26,22 @@ test('listed authors are excluded, ignoring case', () => {
   }
 });
 
-test('unless_review_requested keeps a PR that requests review from a monitored user', () => {
+test('shipped rules exclude bot PRs even when review is requested', () => {
   const item = { author: 'renovate[bot]', isReviewRequested: true };
-  assert.strictEqual(findExcludedAuthor(item, exclusions), null);
+  assert.strictEqual(findExcludedAuthor(item, exclusions), 'renovate[bot]');
   assert.strictEqual(
-    findExcludedAuthor(item, { authors: ['renovate[bot]'], unless_review_requested: false }),
-    'renovate[bot]'
+    findExcludedAuthor(item, { authors: ['renovate[bot]'], unless_review_requested: true }),
+    null
   );
+});
+
+test('bot login variants match the listed author', () => {
+  for (const author of ['renovate', 'app/renovate', 'Renovate[Bot]']) {
+    assert.strictEqual(
+      findExcludedAuthor({ author, isReviewRequested: false }, exclusions),
+      author
+    );
+  }
 });
 
 test('github-actions[bot] and people are not excluded by the shipped rules', () => {
