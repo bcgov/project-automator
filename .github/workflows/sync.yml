@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: diff
-        uses: bcgov/actions/diff-triggers@32a9fac5afe745cca5b5ea52daf84261eaadf4b4 # v0.17.1
+        uses: bcgov/actions/diff-triggers@4e1b94f9b87caa951ea18ff325024fd144b97c12 # v1.0.0
         with:
           triggers: |
             .
@@ -166,11 +166,11 @@ jobs:
 
       - name: Notify on Failure
         if: github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
-        uses: bcgov/actions/workflow-notifier@32a9fac5afe745cca5b5ea52daf84261eaadf4b4 # v0.17.1
+        uses: bcgov/actions/workflow-notifier@4e1b94f9b87caa951ea18ff325024fd144b97c12 # v1.0.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           notify_codeowners: always
 
-      - uses: bcgov/actions/workflow-results@32a9fac5afe745cca5b5ea52daf84261eaadf4b4 # v0.17.1
+      - uses: bcgov/actions/workflow-results@4e1b94f9b87caa951ea18ff325024fd144b97c12 # v1.0.0
         with:
           needs: ${{ toJson(needs) }}
